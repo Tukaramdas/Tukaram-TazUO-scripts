@@ -9,13 +9,12 @@ BUFF_SCAN_RANGE = 4           # Tiles around player to trigger buffs (0 targets 
 MIN_MANA_SPECIAL = 14         # Minimum mana required to queue Whirlwind / Double Strike
 WHIRLWIND_THRESHOLD = 2       # 2+ hostiles in melee -> Whirlwind; 1 hostile -> Double Strike
 
-# Strictly target actual bad guys (Red = Murderer, Orange = Enemy, Dark Gray = Criminal)
-# Excludes White-glow neutral animals (Gray/Animal), Blue (Innocent), and Green (Friend/Pets)
-BAD_GUY_NOTORIETIES = {"enemy", "murderer", "criminal", "red", "orange", "4", "5", "6"}
-GRAY_NOTORIETIES = {"gray", "grey", "3"}
+# Red (Murderer=6), Orange (Enemy=5), Dark Gray (Criminal=4), and Light Gray monsters (Gray=3)
+BAD_GUY_NOTORIETIES = {"gray", "grey", "enemy", "murderer", "criminal", "red", "orange", "3", "4", "5", "6"}
+ALWAYS_HOSTILE_NOTORIETIES = {"enemy", "murderer", "criminal", "red", "orange", "4", "5", "6"}
 
-# Set True only if your shard spawns real dungeon monsters as Gray and you want them counted
-INCLUDE_GRAY_MONSTERS = False
+# Harmless Gray animals/birds to ignore so walking past wildlife in War Mode never casts buffs
+IGNORE_GRAY_GRAPHICS = {0x0006, 0x00D3, 0x00D4}
 IGNORE_GRAY_KEYWORDS = (
     "bird", "warbler", "swift", "eagle", "crow", "raven", "magpie", "toucan", "parrot", "chicken",
     "bear", "wolf", "panther", "cougar", "cat", "dog", "fox",
@@ -38,23 +37,8 @@ STATUS_LABEL = None
 MODE_LABEL = None
 
 
-def _is_hostile_mobile(m):
-    """Returns True if mobile should be treated as a hostile target."""
-    noto_str = str(getattr(m, "Notoriety", "")).lower().split(".")[-1]
-    if noto_str in BAD_GUY_NOTORIETIES:
-        return True
-
-    if INCLUDE_GRAY_MONSTERS and noto_str in GRAY_NOTORIETIES:
-        name_str = str(getattr(m, "Name", "") or "").lower()
-        if any(kw in name_str for kw in IGNORE_GRAY_KEYWORDS):
-            return False
-        return True
-
-    return False
-
-
 def _count_nearby_hostiles(scan_range):
-    """Counts living hostile targets within scan_range."""
+    """Counts living hostile mobs within scan_range, including Gray dungeon monsters while ignoring wildlife."""
     mobiles = API.GetAllMobiles()
     if not mobiles:
         return 0
@@ -71,8 +55,19 @@ def _count_nearby_hostiles(scan_range):
         if dist > scan_range:
             continue
 
-        if _is_hostile_mobile(m):
-            count += 1
+        noto_str = str(getattr(m, "Notoriety", "")).lower().split(".")[-1]
+        if noto_str not in BAD_GUY_NOTORIETIES:
+            continue
+
+        # For Gray (3) mobiles, filter out harmless wildlife
+        if noto_str not in ALWAYS_HOSTILE_NOTORIETIES:
+            if getattr(m, "Graphic", 0) in IGNORE_GRAY_GRAPHICS:
+                continue
+            name_str = str(getattr(m, "Name", "")).lower()
+            if any(kw in name_str for kw in IGNORE_GRAY_KEYWORDS):
+                continue
+
+        count += 1
 
     return count
 
@@ -94,16 +89,9 @@ def _update_gump(mode_text=None):
 
 
 def _toggle_pause():
-    global PAUSED, last_mode_text
+    global PAUSED
     PAUSED = not PAUSED
-    if PAUSED:
-        last_mode_text = "Special: Paused"
-        _update_gump("Special: Paused")
-    else:
-        cur_war = bool(API.Player.InWarMode)
-        mode = "Special: Peace" if not cur_war else "Special: Scanning"
-        last_mode_text = mode
-        _update_gump(mode)
+    _update_gump()
     API.SysMsg("Sampire Buffs: Paused." if PAUSED else "Sampire Buffs: Resumed.", 48 if PAUSED else 68)
 
 
@@ -187,9 +175,7 @@ while not API.StopRequested and not STOP_SCRIPT:
         cur_war = bool(API.Player.InWarMode)
         if cur_war != last_war_state:
             last_war_state = cur_war
-            mode = "Special: Peace" if not cur_war else "Special: Scanning"
-            last_mode_text = mode
-            _update_gump(mode)
+            _update_gump("Special: Peace" if not cur_war else "Special: Scanning")
 
     if not PAUSED and API.Player.InWarMode and not API.Player.IsDead:
         nearby_hostiles = _count_nearby_hostiles(BUFF_SCAN_RANGE)
